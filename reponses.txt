@@ -1,0 +1,72 @@
+TP 5 : Maîtriser PDO en PHP — Réponses aux questions
+Auteur : Abderrahman Goumih
+======================================================================
+
+Question 1 — Provoquer des erreurs volontairement (config/config.php)
+----------------------------------------------------------------------
+1) Mot de passe modifié en 'abc' :
+   SQLSTATE[HY000] [1045] Access denied for user 'root'@'localhost' (using password: YES)
+   -> L'authentification MySQL échoue car le mot de passe ne correspond pas.
+
+2) Nom de la base modifié (ex. 'base_inexistante') :
+   SQLSTATE[HY000] [1049] Unknown database 'base_inexistante'
+   -> Le serveur MySQL est joignable mais la base demandée n'existe pas.
+
+3) Port modifié en '3307' :
+   SQLSTATE[HY000] [2002] Connection refused (ou No such file or directory selon la config socket)
+   -> Aucun serveur MySQL n'écoute sur le port 3307.
+
+
+Question 2 — Injection SQL et apostrophes (concaténation vs requête préparée)
+----------------------------------------------------------------------
+Avec : $pdo->exec("INSERT INTO etudiants (nom) VALUES ('" . $_POST['nom'] . "')");
+
+- Si un étudiant s'appelle "O'Brien" :
+  La requête devient : INSERT INTO etudiants (nom) VALUES ('O'Brien')
+  L'apostrophe ferme prématurément la chaîne SQL et provoque une erreur de syntaxe SQL.
+
+- Si quelqu'un saisit "x'); DELETE FROM etudiants; -- " :
+  La requête devient : INSERT INTO etudiants (nom) VALUES ('x'); DELETE FROM etudiants; -- ')
+  C'est une INJECTION SQL : la chaîne saisit une deuxième instruction SQL qui peut supprimer
+  toutes les données de la table (et `-- ` commente le reste de la requête).
+
+- Pourquoi la requête préparée résout les deux problèmes :
+  Avec prepare() + bindValue() + execute() (et ATTR_EMULATE_PREPARES => false), la structure
+  SQL est compilée séparément des valeurs. Les données liées sont toujours traitées strictement
+  comme des VALEURS (jamais comme du code SQL) : l'apostrophe dans "O'Brien" est stockée telle
+  quelle et "x'); DELETE..." est enregistré comme un simple texte inoffensif.
+
+
+Question 3 — Redirection après INSERT (pattern Post / Redirect / Get)
+----------------------------------------------------------------------
+Si on affichait directement la liste sans redirection header('Location: ...') après un POST
+et que l'utilisateur appuyait sur F5 (actualiser), le navigateur renverrait la même requête
+POST :
+- soit l'insertion serait exécutée une deuxième fois (doublon),
+- soit (grâce à la contrainte UNIQUE sur CNE/email) une erreur de doublon s'afficherait.
+
+Le pattern Post / Redirect / Get (PRG) redirige en GET vers liste.php?ajout=ID : appuyer sur
+F5 recharge alors simplement la liste en GET sans jamais re-soumettre le formulaire.
+
+
+Question 4 (Bonus) — Différence entre bindParam() et bindValue()
+----------------------------------------------------------------------
+- bindValue(':marqueur', $var) lie la VALEUR actuelle de $var au moment de l'appel à bindValue().
+- bindParam(':marqueur', $var) lie la RÉFÉRENCE de la variable $var : sa valeur n'est lue
+  qu'au moment de execute().
+
+Exemple où les deux donnent un résultat différent :
+
+    $filiere = 'Informatique';
+    $stmt = $pdo->prepare('SELECT * FROM etudiants WHERE filiere = :filiere');
+
+    // Cas 1 : bindValue()
+    $stmt->bindValue(':filiere', $filiere, PDO::PARAM_STR);
+    $filiere = 'Physique';
+    $stmt->execute(); // Recherche 'Informatique' (valeur au moment du bindValue)
+
+    // Cas 2 : bindParam()
+    $filiere = 'Informatique';
+    $stmt->bindParam(':filiere', $filiere, PDO::PARAM_STR);
+    $filiere = 'Physique';
+    $stmt->execute(); // Recherche 'Physique' (valeur au moment du execute)
